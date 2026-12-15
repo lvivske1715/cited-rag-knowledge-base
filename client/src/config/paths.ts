@@ -22,6 +22,10 @@ export function documentHref(documentId: string, passageId?: string) {
   return passageId ? `${href}?passage=${passageId}#passage-${passageId}` : href;
 }
 
+export function chatHref(conversationId?: string | null) {
+  return conversationId ? `${Links.chat.index}?c=${conversationId}` : Links.chat.index;
+}
+
 export function documentFileHref(documentId: string) {
   return `/api/documents/${documentId}/file`;
 }

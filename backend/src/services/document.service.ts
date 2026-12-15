@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { type IncludeOptions, Op, type WhereOptions } from 'sequelize';
+import { type IncludeOptions, Op, type Transaction, type WhereOptions } from 'sequelize';
 import {
   type DocumentFileType,
   type DocumentStatus,
@@ -10,6 +10,7 @@ import { detectFileType } from '../ingestion/fileType';
 import { ingestionQueue } from '../ingestion/queue';
 import { Document, DocumentChunk, DocumentFile, sequelize, type User } from '../models';
 import { HttpError } from '../utils/HttpError';
+import { withTenant } from '../utils/withTenant';
 
 export interface PublicDocument {
   id: string;
@@ -74,10 +75,11 @@ function escapeLike(value: string) {
   return value.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
-async function findOwnDocument(organizationId: string, id: string) {
+async function findOwnDocument(organizationId: string, id: string, transaction: Transaction) {
   const document = await Document.findOne({
     where: { id, organizationId },
     include: [uploaderInclude],
+    transaction,
   });
 
   if (!document) {
@@ -87,7 +89,10 @@ async function findOwnDocument(organizationId: string, id: string) {
   return document;
 }
 
-export async function getLibraryStats(organizationId: string): Promise<LibraryStats> {
+async function queryLibraryStats(
+  organizationId: string,
+  transaction: Transaction,
+): Promise<LibraryStats> {
   const [row] = (await sequelize.query(
     `SELECT
        count(*)::int                                                AS documents,
@@ -98,10 +103,16 @@ export async function getLibraryStats(organizationId: string): Promise<LibrarySt
        coalesce(sum(page_count) FILTER (WHERE status = 'ready'), 0)::int  AS pages
      FROM documents
      WHERE organization_id = $1`,
-    { bind: [organizationId], plain: false, raw: true },
+    { bind: [organizationId], plain: false, raw: true, transaction },
   )) as unknown as [LibraryStats[]];
 
   return row[0]!;
+}
+
+export function getLibraryStats(organizationId: string) {
+  return withTenant(organizationId, (transaction) =>
+    queryLibraryStats(organizationId, transaction),
+  );
 }
 
 export interface ListDocumentsParams {
@@ -127,8 +138,8 @@ export async function listDocuments(organizationId: string, params: ListDocument
     });
   }
 
-  const [{ rows, count }, stats] = await Promise.all([
-    Document.findAndCountAll({
+  const { rows, count, stats } = await withTenant(organizationId, async (transaction) => ({
+    ...(await Document.findAndCountAll({
       where,
       include: [uploaderInclude],
       order: [
@@ -137,9 +148,10 @@ export async function listDocuments(organizationId: string, params: ListDocument
       ],
       limit,
       offset: (page - 1) * limit,
-    }),
-    getLibraryStats(organizationId),
-  ]);
+      transaction,
+    })),
+    stats: await queryLibraryStats(organizationId, transaction),
+  }));
 
   return {
     documents: rows.map(toPublicDocument),
@@ -152,19 +164,26 @@ export async function listDocuments(organizationId: string, params: ListDocument
 }
 
 export async function getDocument(organizationId: string, id: string) {
-  const document = await findOwnDocument(organizationId, id);
-  const chunks = await DocumentChunk.findAll({
-    where: { documentId: document.id, organizationId },
-    attributes: [
-      'id',
-      'chunkIndex',
-      'heading',
-      'content',
-      'pageStart',
-      'pageEnd',
-      'embeddingModel',
-    ],
-    order: [['chunkIndex', 'ASC']],
+  const { document, chunks } = await withTenant(organizationId, async (transaction) => {
+    const doc = await findOwnDocument(organizationId, id, transaction);
+
+    return {
+      document: doc,
+      chunks: await DocumentChunk.findAll({
+        where: { documentId: doc.id, organizationId },
+        attributes: [
+          'id',
+          'chunkIndex',
+          'heading',
+          'content',
+          'pageStart',
+          'pageEnd',
+          'embeddingModel',
+        ],
+        order: [['chunkIndex', 'ASC']],
+        transaction,
+      }),
+    };
   });
 
   return {
@@ -181,15 +200,17 @@ export async function getDocument(organizationId: string, id: string) {
   };
 }
 
-export async function getDocumentFile(organizationId: string, id: string) {
-  const document = await findOwnDocument(organizationId, id);
-  const file = await DocumentFile.findByPk(document.id);
+export function getDocumentFile(organizationId: string, id: string) {
+  return withTenant(organizationId, async (transaction) => {
+    const document = await findOwnDocument(organizationId, id, transaction);
+    const file = await DocumentFile.findByPk(document.id, { transaction });
 
-  if (!file) {
-    throw new HttpError(404, 'Document file not found', 'DOCUMENT_NOT_FOUND');
-  }
+    if (!file) {
+      throw new HttpError(404, 'Document file not found', 'DOCUMENT_NOT_FOUND');
+    }
 
-  return { document, data: file.data };
+    return { document, data: file.data };
+  });
 }
 
 /** Multer decodes multipart filenames as latin1; recover UTF-8 and strip anything path-like. */
@@ -241,17 +262,19 @@ export async function uploadDocuments(uploader: User, files: IncomingFile[]) {
     }
 
     const checksum = createHash('sha256').update(file.buffer).digest('hex');
-    const existing = await Document.findOne({
-      where: { organizationId, checksum },
-      attributes: ['title'],
-    });
+    const document = await withTenant(organizationId, async (transaction) => {
+      const existing = await Document.findOne({
+        where: { organizationId, checksum },
+        attributes: ['title'],
+        transaction,
+      });
 
-    if (existing) {
-      rejected.push({ filename, reason: `Already in the library as “${existing.title}”.` });
-      continue;
-    }
+      if (existing) {
+        rejected.push({ filename, reason: `Already in the library as “${existing.title}”.` });
 
-    const document = await sequelize.transaction(async (transaction) => {
+        return null;
+      }
+
       const doc = await Document.create(
         {
           organizationId,
@@ -270,6 +293,10 @@ export async function uploadDocuments(uploader: User, files: IncomingFile[]) {
       return doc;
     });
 
+    if (!document) {
+      continue;
+    }
+
     document.uploadedBy = uploader;
     created.push(document);
     ingestionQueue.enqueue(document.id);
@@ -284,28 +311,33 @@ function assertCanManage(actor: User, document: Document) {
   }
 }
 
-export async function deleteDocument(actor: User, id: string) {
-  const document = await findOwnDocument(actor.organizationId, id);
+export function deleteDocument(actor: User, id: string) {
+  return withTenant(actor.organizationId, async (transaction) => {
+    const document = await findOwnDocument(actor.organizationId, id, transaction);
 
-  assertCanManage(actor, document);
+    assertCanManage(actor, document);
 
-  if (document.status === 'processing') {
-    throw new HttpError(409, 'Wait until processing finishes', 'DOCUMENT_BUSY');
-  }
+    if (document.status === 'processing') {
+      throw new HttpError(409, 'Wait until processing finishes', 'DOCUMENT_BUSY');
+    }
 
-  await document.destroy();
+    await document.destroy({ transaction });
+  });
 }
 
 export async function retryDocument(actor: User, id: string) {
-  const document = await findOwnDocument(actor.organizationId, id);
+  const document = await withTenant(actor.organizationId, async (transaction) => {
+    const doc = await findOwnDocument(actor.organizationId, id, transaction);
 
-  assertCanManage(actor, document);
+    assertCanManage(actor, doc);
 
-  if (document.status !== 'failed') {
-    throw new HttpError(409, 'Only failed documents can be retried', 'DOCUMENT_NOT_FAILED');
-  }
+    if (doc.status !== 'failed') {
+      throw new HttpError(409, 'Only failed documents can be retried', 'DOCUMENT_NOT_FAILED');
+    }
 
-  await document.update({ status: 'queued', error: null });
+    return doc.update({ status: 'queued', error: null }, { transaction });
+  });
+
   ingestionQueue.enqueue(document.id);
 
   return toPublicDocument(document);

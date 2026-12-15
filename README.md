@@ -40,7 +40,7 @@ npm run dev               # http://localhost:4000
 | `npm run db:migrate` / `db:migrate:undo` | Apply / revert the last migration |
 | `npm run db:seed` | Seed the demo organizations, users and document libraries |
 | `npm run documents:reindex` | Re-embed every document (after switching embedding provider) |
-| `npm test` | Integration tests against the `cited_test` database |
+| `npm test` | Integration tests against the `cited_test` database: auth, documents, chat, row-level security, and citation checks on the demo library |
 | `npm run lint` / `typecheck` | ESLint / TypeScript |
 | `npm run build && npm start` | Production build |
 
@@ -99,11 +99,19 @@ Conversations are saved per user, with every answer’s citations, the passages 
 - Every user belongs to exactly one organization. The session (httpOnly JWT cookie) carries the user and organization IDs, and `requireAuth` re-checks both against the database on **every** request.
 - The tenant comes from the server-side session, **never** from client input. Handlers read it via `getRequestContext(req)`, and every query is scoped by `organizationId`.
 - Documents and chunks carry `organization_id`; every lookup is by `(organization_id, id)`, so another tenant’s document is simply “not found” (404), never “forbidden”.
+- **Row-level security** backs up those filters inside Postgres. Every tenant-scoped query runs in a short transaction that switches to a restricted `cited_app` role and sets `app.organization_id` (`withTenant()` in `src/utils/withTenant.ts`). Policies on `documents`, `document_chunks`, `document_files`, `conversations` and `chat_messages` then hide other organizations’ rows and reject writes into them, even if a query forgets its `WHERE`. Without a tenant set, the role sees nothing. It can only read `users` and `organizations`.
 - Admins can delete or retry any document in their organization; members only the ones they uploaded.
 - Conversations are private to the person who started them, even inside one organization.
 - Asking is rate-limited per user (15 questions a minute).
 - Uploaded files are served back with a sandboxing `Content-Security-Policy`, so a file can never run as a page on the app’s origin.
 - Unknown emails and wrong passwords return the same error and take the same time, so attackers can’t tell which accounts exist. Deactivated users lose access immediately.
+
+### Tests that guard the promises
+
+- **Isolation (`tests/rls.test.ts`):** for each tenant table, a tenant sees only its own rows with no `WHERE` at all. It can’t update, delete or insert another tenant’s rows, sees nothing when no tenant is set, and search never returns another tenant’s passages, even for a query that matches them word for word.
+- **Citations (`tests/grounding.test.ts`):** both demo libraries are indexed, and every suggested question is asked. Every citation must point at a passage owned by the asker’s organization, its quote must appear verbatim in that passage, PDF citations must carry a page, and no citation may be dropped. Each organization is then asked the other’s questions, and must never cite the other’s documents.
+- **Endpoints (`tests/documents.test.ts`, `tests/chat.test.ts`):** another tenant gets 404 on every document and conversation route, and members can’t open each other’s conversations.
+- **Verification (`tests/citations.test.ts`):** citations to passages that weren’t retrieved, to impossible sentence ranges, or with altered quotes are rejected.
 
 ## API
 

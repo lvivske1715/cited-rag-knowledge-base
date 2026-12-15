@@ -174,7 +174,7 @@ export function OverviewPage() {
           <ol className="mt-5 space-y-3 text-sm leading-relaxed text-ink-soft">
             {[
               'Your session is pinned to this organization on the server — never chosen by the browser.',
-              'Every search is scoped to this organization’s documents before ranking.',
+              'Postgres row-level security hides every other organization’s rows, even from a query that forgets to filter.',
               'Automated tests sign in as another tenant and confirm these files never appear.',
             ].map((line, index) => (
               <li key={line} className="flex gap-3">

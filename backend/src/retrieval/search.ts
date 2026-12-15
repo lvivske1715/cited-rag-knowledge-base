@@ -2,6 +2,7 @@ import { RETRIEVAL_CANDIDATES, RETRIEVAL_TOP_K, RRF_K } from '../constants/chat'
 import type { DocumentFileType } from '../constants/documents';
 import { getEmbedder, toVectorLiteral } from '../ingestion/embeddings';
 import { sequelize } from '../models';
+import { withTenant } from '../utils/withTenant';
 
 export interface RetrievedPassage {
   chunkId: string;
@@ -80,7 +81,7 @@ export async function searchPassages(
   const embedder = getEmbedder();
   const [vector] = await embedder.embed([query], 'query');
 
-  return sequelize.transaction(async (transaction) => {
+  return withTenant(organizationId, async (transaction) => {
     // Without iterative scans, HNSW returns its ef_search nearest rows *before* the tenant
     // filter, which can leave a small tenant with no vector hits at all.
     await sequelize.query('SET LOCAL hnsw.iterative_scan = relaxed_order', { transaction });

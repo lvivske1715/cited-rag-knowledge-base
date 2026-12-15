@@ -1,4 +1,6 @@
+import type { Transaction } from 'sequelize';
 import { Document, DocumentFile, sequelize } from '../models';
+import { withTenant } from '../utils/withTenant';
 import { type Chunk, chunkDocument } from './chunker';
 import { type Embedder, getEmbedder, passageText, toVectorLiteral } from './embeddings';
 import { parseDocument } from './parsers';
@@ -21,14 +23,33 @@ async function embedChunks(embedder: Embedder, chunks: Chunk[]) {
 }
 
 export async function processDocument(documentId: string): Promise<void> {
-  const document = await Document.findByPk(documentId);
-  const file = await DocumentFile.findByPk(documentId);
+  // The queue only knows document ids; the owning organization scopes everything after this.
+  const owner = await Document.findByPk(documentId, { attributes: ['id', 'organizationId'] });
 
-  if (!document || !file) {
+  if (!owner) {
     return;
   }
 
-  await document.update({ status: 'processing', error: null });
+  const scoped = <T>(work: (transaction: Transaction) => Promise<T>) =>
+    withTenant(owner.organizationId, work);
+  const loaded = await scoped(async (transaction) => {
+    const doc = await Document.findByPk(documentId, { transaction });
+    const data = await DocumentFile.findByPk(documentId, { transaction });
+
+    if (!doc || !data) {
+      return null;
+    }
+
+    await doc.update({ status: 'processing', error: null }, { transaction });
+
+    return { document: doc, file: data };
+  });
+
+  if (!loaded) {
+    return;
+  }
+
+  const { document, file } = loaded;
 
   try {
     const parsed = await parseDocument(file.data, document.fileType);
@@ -45,7 +66,7 @@ export async function processDocument(documentId: string): Promise<void> {
     const embedder = getEmbedder();
     const vectors = await embedChunks(embedder, chunks);
 
-    await sequelize.transaction(async (transaction) => {
+    await scoped(async (transaction) => {
       await sequelize.query('DELETE FROM document_chunks WHERE document_id = $1', {
         bind: [document.id],
         transaction,
@@ -94,10 +115,15 @@ export async function processDocument(documentId: string): Promise<void> {
     });
   } catch (err) {
     console.error(`Ingestion failed for document ${document.id}:`, err);
-    await document.update({
-      status: 'failed',
-      // Only our own messages reach users; library errors may leak internals.
-      error: err instanceof IngestionError ? err.message : 'The file could not be processed.',
-    });
+    await scoped((transaction) =>
+      document.update(
+        {
+          status: 'failed',
+          // Only our own messages reach users; library errors may leak internals.
+          error: err instanceof IngestionError ? err.message : 'The file could not be processed.',
+        },
+        { transaction },
+      ),
+    );
   }
 }

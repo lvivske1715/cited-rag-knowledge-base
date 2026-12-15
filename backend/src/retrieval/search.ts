@@ -73,10 +73,18 @@ const HYBRID_SEARCH_SQL = `
   LIMIT $7
 `;
 
-export async function searchPassages(
+export function searchPassages(organizationId: string, query: string) {
+  return hybridSearch(organizationId, query, RETRIEVAL_TOP_K);
+}
+
+export function rankCandidates(organizationId: string, query: string) {
+  return hybridSearch(organizationId, query, RETRIEVAL_CANDIDATES * 2);
+}
+
+async function hybridSearch(
   organizationId: string,
   query: string,
-  limit = RETRIEVAL_TOP_K,
+  limit: number,
 ): Promise<RetrievedPassage[]> {
   const embedder = getEmbedder();
   const [vector] = await embedder.embed([query], 'query');

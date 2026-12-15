@@ -10,6 +10,7 @@ export function useDocument(documentId: string) {
   return useQuery({
     queryKey: queryKeys.documents.detail(documentId),
     queryFn: () => apiClient.get<DocumentDetailResponse>(apiPaths.documents.get(documentId)),
+    enabled: Boolean(documentId),
     refetchInterval: (query) =>
       IN_PROGRESS.has(query.state.data?.document.status ?? '') ? 2000 : false,
   });

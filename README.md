@@ -8,6 +8,7 @@ cited/
 │   ├── src/ingestion/  Parsers, chunker, embedding providers, indexing queue
 │   ├── src/retrieval/  Hybrid search (pgvector + Postgres full-text, fused with RRF)
 │   ├── src/answering/  Claude answers with native citations, citation verification
+│   ├── src/quality/    Retrieval benchmark scoring (hit rate, MRR per search mode)
 │   └── demo-documents/ Fictional healthcare & legal library used by the seed
 ├── client/           Next.js (App Router) + React 19 + Tailwind v4 + TanStack Query (feature-based)
 └── docker/           Local Postgres with pgvector (dev + test databases)
@@ -31,7 +32,7 @@ npm run db:up             # pgvector/pgvector:pg17 on localhost:5544 (creates `c
 cd backend
 cp .env.example .env      # set JWT_SECRET: `openssl rand -hex 32`, optionally ANTHROPIC_API_KEY
 npm install
-npm run db:setup          # migrations + two demo organizations with indexed document libraries
+npm run db:setup          # migrations + two demo organizations with indexed libraries and golden questions
 npm run dev               # http://localhost:4000
 ```
 
@@ -94,12 +95,33 @@ Every chunk records the model that embedded it, so vectors from different models
 
 Conversations are saved per user, with every answer’s citations, the passages that were retrieved and their scores, the model and the response time.
 
+## Search quality
+
+The **Search quality** page measures both halves of a RAG system, per organization.
+
+**Live answer metrics** come from real questions over the last 7, 30 or 90 days: how many were answered with citations, how many the documents didn't cover, how many citations failed verification, and median and 90th-percentile answer time. Charts show questions per day by outcome, the search rank of every cited passage (if answers only ever cite the top 3, fewer passages would do), and the most-cited documents. They are organization-wide totals only, since conversations are private.
+
+**The retrieval benchmark** scores search against **golden questions**: questions a team really asks, each labelled with the document and section that should answer it. Labels name a section rather than a passage, so they survive re-indexing. Each question is searched three ways, by meaning (pgvector), by words (full-text) and by both fused (hybrid, what answers use). One query returns every candidate with all three ranks. The benchmark reports Hit@1, Hit@3, Hit@8 (the passages answers actually see) and MRR per mode, plus the rank of the expected section for every question. Admins add or remove golden questions and re-run it, for example after switching embedding provider. Each run is stored with its model, so earlier runs stay comparable.
+
+The seed adds 10 golden questions per demo organization, phrased the way people ask rather than the way the documents are written. With the local `bge-small-en-v1.5` model:
+
+| Library | Mode | Hit@1 | Hit@3 | Hit@8 | MRR |
+| --- | --- | --- | --- | --- | --- |
+| Northwind Health | Vector | 90% | 100% | 100% | 0.95 |
+| | Full-text | 80% | 90% | 90% | 0.85 |
+| | Hybrid | 90% | 100% | 100% | 0.93 |
+| Harbor & Vale LLP | Vector | 60% | 90% | 100% | 0.76 |
+| | Full-text | 60% | 70% | 100% | 0.70 |
+| | Hybrid | 60% | 80% | 100% | 0.72 |
+
+On libraries this small (about 45 passages), vector search alone ranks as well as hybrid. Every expected section still reaches the 8 passages answers see. Full-text matching earns its place on larger libraries, and on exact identifiers that embeddings blur. The benchmark is what shows whether it does for a given library.
+
 ## Tenancy & auth model
 
 - Every user belongs to exactly one organization. The session (httpOnly JWT cookie) carries the user and organization IDs, and `requireAuth` re-checks both against the database on **every** request.
 - The tenant comes from the server-side session, **never** from client input. Handlers read it via `getRequestContext(req)`, and every query is scoped by `organizationId`.
 - Documents and chunks carry `organization_id`; every lookup is by `(organization_id, id)`, so another tenant’s document is simply “not found” (404), never “forbidden”.
-- **Row-level security** backs up those filters inside Postgres. Every tenant-scoped query runs in a short transaction that switches to a restricted `cited_app` role and sets `app.organization_id` (`withTenant()` in `src/utils/withTenant.ts`). Policies on `documents`, `document_chunks`, `document_files`, `conversations` and `chat_messages` then hide other organizations’ rows and reject writes into them, even if a query forgets its `WHERE`. Without a tenant set, the role sees nothing. It can only read `users` and `organizations`.
+- **Row-level security** backs up those filters inside Postgres. Every tenant-scoped query runs in a short transaction that switches to a restricted `cited_app` role and sets `app.organization_id` (`withTenant()` in `src/utils/withTenant.ts`). Policies on `documents`, `document_chunks`, `document_files`, `conversations`, `chat_messages`, `evaluation_cases` and `evaluation_runs` then hide other organizations’ rows and reject writes into them, even if a query forgets its `WHERE`. Without a tenant set, the role sees nothing. It can only read `users` and `organizations`.
 - Admins can delete or retry any document in their organization; members only the ones they uploaded.
 - Conversations are private to the person who started them, even inside one organization.
 - Asking is rate-limited per user (15 questions a minute).
@@ -111,6 +133,7 @@ Conversations are saved per user, with every answer’s citations, the passages 
 - **Isolation (`tests/rls.test.ts`):** for each tenant table, a tenant sees only its own rows with no `WHERE` at all. It can’t update, delete or insert another tenant’s rows, sees nothing when no tenant is set, and search never returns another tenant’s passages, even for a query that matches them word for word.
 - **Citations (`tests/grounding.test.ts`):** both demo libraries are indexed, and every suggested question is asked. Every citation must point at a passage owned by the asker’s organization, its quote must appear verbatim in that passage, PDF citations must carry a page, and no citation may be dropped. Each organization is then asked the other’s questions, and must never cite the other’s documents.
 - **Endpoints (`tests/documents.test.ts`, `tests/chat.test.ts`):** another tenant gets 404 on every document and conversation route, and members can’t open each other’s conversations.
+- **Benchmark and metrics (`tests/quality.test.ts`, `tests/benchmark.test.ts`):** hit rates and MRR are computed correctly, runs go stale when questions change, only admins manage questions or run the benchmark, and golden questions, runs and metrics never cross organizations.
 - **Verification (`tests/citations.test.ts`):** citations to passages that weren’t retrieved, to impossible sentence ranges, or with altered quotes are rejected.
 
 ## API
@@ -133,7 +156,12 @@ Conversations are saved per user, with every answer’s citations, the passages 
 | GET | `/api/chat/conversations/:id` (with messages and citations) | owner |
 | DELETE | `/api/chat/conversations/:id` | owner |
 | POST | `/api/chat/ask` `{ question, conversationId? }` → `text/event-stream` | signed in (rate-limited) |
+| GET | `/api/quality/overview?days=7\|30\|90` | signed in (organization totals) |
+| GET | `/api/quality/evaluation` (golden questions, latest run with per-question ranks, run history) | signed in |
+| POST | `/api/quality/evaluation/runs` | admin |
+| POST | `/api/quality/evaluation/cases` `{ question, documentId, heading? }` | admin |
+| DELETE | `/api/quality/evaluation/cases/:id` | admin |
 
-All `/api/documents` and `/api/chat` routes are scoped to the caller’s organization.
+All `/api/documents`, `/api/chat` and `/api/quality` routes are scoped to the caller’s organization.
 
 `/api/chat/ask` streams these events: `start` (the conversation and saved question), `retrieval` (how many passages and documents were read), `block` / `text` (the answer as it’s written), `citation` (each verified citation, with its footnote number), then `done` (the saved answer) or `error`.

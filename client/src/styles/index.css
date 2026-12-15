@@ -19,6 +19,9 @@
   --verified-soft: oklch(0.95 0.04 150);
   --danger: oklch(0.52 0.18 27);
   --danger-soft: oklch(0.96 0.03 27);
+  --chart-1: #254dac;
+  --chart-2: #dd881b;
+  --chart-3: #b761b1;
 }
 
 .dark {
@@ -38,6 +41,9 @@
   --verified-soft: oklch(0.3 0.05 150);
   --danger: oklch(0.72 0.15 27);
   --danger-soft: oklch(0.3 0.06 27);
+  --chart-1: #6f96e8;
+  --chart-2: #d68729;
+  --chart-3: #be67b7;
 }
 
 @theme inline {
@@ -61,6 +67,9 @@
   --color-verified-soft: var(--verified-soft);
   --color-danger: var(--danger);
   --color-danger-soft: var(--danger-soft);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
 }
 
 @theme {

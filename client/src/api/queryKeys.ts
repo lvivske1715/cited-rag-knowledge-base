@@ -1,4 +1,4 @@
-import type { DocumentsListParams } from './types';
+import type { DocumentsListParams, QualityPeriod } from './types';
 
 export const queryKeys = {
   auth: {
@@ -19,5 +19,10 @@ export const queryKeys = {
     all: ['chat'] as const,
     conversations: () => ['chat', 'conversations'] as const,
     conversation: (conversationId: string) => ['chat', 'conversation', conversationId] as const,
+  },
+  quality: {
+    all: ['quality'] as const,
+    overview: (days: QualityPeriod) => ['quality', 'overview', days] as const,
+    evaluation: () => ['quality', 'evaluation'] as const,
   },
 };

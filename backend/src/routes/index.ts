@@ -4,6 +4,7 @@ import { authRouter } from './auth.routes';
 import { chatRouter } from './chat.routes';
 import { documentsRouter } from './documents.routes';
 import { organizationRouter } from './organization.routes';
+import { qualityRouter } from './quality.routes';
 
 export const router = Router();
 
@@ -20,3 +21,4 @@ router.use('/auth', authRouter);
 router.use('/organization', organizationRouter);
 router.use('/documents', documentsRouter);
 router.use('/chat', chatRouter);
+router.use('/quality', qualityRouter);

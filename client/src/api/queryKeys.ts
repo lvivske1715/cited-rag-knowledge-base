@@ -15,4 +15,9 @@ export const queryKeys = {
     stats: () => ['documents', 'stats'] as const,
     detail: (documentId: string) => ['documents', 'detail', documentId] as const,
   },
+  chat: {
+    all: ['chat'] as const,
+    conversations: () => ['chat', 'conversations'] as const,
+    conversation: (conversationId: string) => ['chat', 'conversation', conversationId] as const,
+  },
 };

@@ -16,4 +16,9 @@ export const apiPaths = {
     retry: (documentId: string) => `/documents/${documentId}/retry`,
     remove: (documentId: string) => `/documents/${documentId}`,
   },
+  chat: {
+    conversations: () => '/chat/conversations',
+    conversation: (conversationId: string) => `/chat/conversations/${conversationId}`,
+    ask: () => '/chat/ask',
+  },
 };

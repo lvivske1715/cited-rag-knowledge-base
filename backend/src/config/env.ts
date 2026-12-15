@@ -17,6 +17,9 @@ const schema = z.object({
   MODEL_CACHE_DIR: z.string().min(1).default('.cache/models'),
   OPENAI_API_KEY: z.preprocess(blankAsUnset, z.string().min(1).optional()),
   OPENAI_EMBEDDING_MODEL: z.string().min(1).default('text-embedding-3-small'),
+  ANSWER_PROVIDER: z.preprocess(blankAsUnset, z.enum(['anthropic', 'extractive']).optional()),
+  ANTHROPIC_API_KEY: z.preprocess(blankAsUnset, z.string().min(1).optional()),
+  ANTHROPIC_MODEL: z.string().min(1).default('claude-opus-5-5'),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -36,6 +39,10 @@ if (parsed.data.EMBEDDINGS_PROVIDER === 'openai' && !parsed.data.OPENAI_API_KEY)
   process.exit(1);
 }
 
-export const env = parsed.data;
+export const env = {
+  ...parsed.data,
+  ANSWER_PROVIDER:
+    parsed.data.ANSWER_PROVIDER ?? (parsed.data.ANTHROPIC_API_KEY ? 'anthropic' : 'extractive'),
+};
 export const isProd = env.NODE_ENV === 'production';
 export const isTest = env.NODE_ENV === 'test';

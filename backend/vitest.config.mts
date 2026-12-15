@@ -9,6 +9,7 @@ const testEnv = {
   JWT_SECRET: 'test-secret-that-is-at-least-32-characters-long',
   // Deterministic bag-of-words vectors: no model download, stable results.
   EMBEDDINGS_PROVIDER: 'fake',
+  ANSWER_PROVIDER: 'extractive',
   MAX_UPLOAD_MB: '2',
 };
 

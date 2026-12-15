@@ -70,6 +70,13 @@ export function OverviewPage() {
           get answers grounded in your own documents — each one footnoted, so you can open the
           source and check it.
         </p>
+        <Link
+          href={Links.chat.index}
+          className="group mt-7 inline-flex h-11 items-center gap-2 rounded-full bg-ink px-6 text-sm font-medium text-paper transition-colors hover:bg-ink/85"
+        >
+          Ask a question
+          <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+        </Link>
       </header>
 
       <section aria-labelledby="principles" className="animate-rise [animation-delay:80ms]">

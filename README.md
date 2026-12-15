@@ -6,6 +6,8 @@
 cited/
 ├── backend/          Node + Express + TypeScript + Sequelize (PostgreSQL + pgvector)
 │   ├── src/ingestion/  Parsers, chunker, embedding providers, indexing queue
+│   ├── src/retrieval/  Hybrid search (pgvector + Postgres full-text, fused with RRF)
+│   ├── src/answering/  Claude answers with native citations, citation verification
 │   └── demo-documents/ Fictional healthcare & legal library used by the seed
 ├── client/           Next.js (App Router) + React 19 + Tailwind v4 + TanStack Query (feature-based)
 └── docker/           Local Postgres with pgvector (dev + test databases)
@@ -15,7 +17,7 @@ cited/
 
 - Node 20.19+
 - Docker (for Postgres with pgvector), or your own PostgreSQL 15+ with the `vector` extension
-- No API keys: embeddings run locally by default
+- No API keys needed to run it: embeddings run locally, and without `ANTHROPIC_API_KEY` answers are extractive (verbatim quotes of the best passages, still cited and verified). Add a key for written answers from Claude.
 
 ## 1. Database
 
@@ -27,7 +29,7 @@ npm run db:up             # pgvector/pgvector:pg17 on localhost:5544 (creates `c
 
 ```bash
 cd backend
-cp .env.example .env      # set JWT_SECRET: `openssl rand -hex 32`
+cp .env.example .env      # set JWT_SECRET: `openssl rand -hex 32`, optionally ANTHROPIC_API_KEY
 npm install
 npm run db:setup          # migrations + two demo organizations with indexed document libraries
 npm run dev               # http://localhost:4000
@@ -78,12 +80,28 @@ Indexing runs in a background queue inside the API; the database status (`queued
 
 Every chunk records the model that embedded it, so vectors from different models are never compared.
 
+## Answers and citations
+
+1. **Retrieve.** The question is embedded and matched against the organization’s passages two ways: nearest neighbours in pgvector and a full-text search that matches any of the question’s terms. The two rankings are fused with Reciprocal Rank Fusion and the top 8 passages are kept. Both searches filter by organization before ranking. A follow-up question is searched together with the previous one, so “and for children?” still finds the right section.
+2. **Answer.** The passages go to Claude as `search_result` blocks with citations enabled, each split into sentences, so a citation points at the exact sentences used. The system prompt allows only facts from those passages, requires a citation on every factual sentence, and asks for a fixed “I couldn’t find this in your documents.” when they don’t answer the question. The answer streams to the browser over server-sent events.
+3. **Verify.** Every citation is checked before it’s shown: it must point at a passage retrieved for this question, and the quoted text must equal that passage’s sentences. Anything else is dropped and counted. An answer with no verified citation is stored and shown as “not in your documents”.
+4. **Show.** Each sentence carries footnote numbers. Hovering one highlights the sentence it supports and its source. Each source lists the document, section, page and the exact quoted text, and links to the passage in the document view.
+
+| `ANSWER_PROVIDER` | What answers | Needs |
+| --- | --- | --- |
+| `anthropic` (default when `ANTHROPIC_API_KEY` is set) | `ANTHROPIC_MODEL`, default `claude-opus-5-5`, with server-side refusal fallback | `ANTHROPIC_API_KEY` |
+| `extractive` (default otherwise, and in tests) | Quotes the best full-text matches verbatim, cited the same way | nothing |
+
+Conversations are saved per user, with every answer’s citations, the passages that were retrieved and their scores, the model and the response time.
+
 ## Tenancy & auth model
 
 - Every user belongs to exactly one organization. The session (httpOnly JWT cookie) carries the user and organization IDs, and `requireAuth` re-checks both against the database on **every** request.
 - The tenant comes from the server-side session, **never** from client input. Handlers read it via `getRequestContext(req)`, and every query is scoped by `organizationId`.
 - Documents and chunks carry `organization_id`; every lookup is by `(organization_id, id)`, so another tenant’s document is simply “not found” (404), never “forbidden”.
 - Admins can delete or retry any document in their organization; members only the ones they uploaded.
+- Conversations are private to the person who started them, even inside one organization.
+- Asking is rate-limited per user (15 questions a minute).
 - Uploaded files are served back with a sandboxing `Content-Security-Policy`, so a file can never run as a page on the app’s origin.
 - Unknown emails and wrong passwords return the same error and take the same time, so attackers can’t tell which accounts exist. Deactivated users lose access immediately.
 
@@ -103,5 +121,11 @@ Every chunk records the model that embedded it, so vectors from different models
 | GET | `/api/documents/:id/file` | signed in |
 | POST | `/api/documents/:id/retry` | admin or uploader |
 | DELETE | `/api/documents/:id` | admin or uploader |
+| GET | `/api/chat/conversations` (with the active answer provider) | signed in (own conversations only) |
+| GET | `/api/chat/conversations/:id` (with messages and citations) | owner |
+| DELETE | `/api/chat/conversations/:id` | owner |
+| POST | `/api/chat/ask` `{ question, conversationId? }` → `text/event-stream` | signed in (rate-limited) |
 
-All `/api/documents` routes are scoped to the caller’s organization.
+All `/api/documents` and `/api/chat` routes are scoped to the caller’s organization.
+
+`/api/chat/ask` streams these events: `start` (the conversation and saved question), `retrieval` (how many passages and documents were read), `block` / `text` (the answer as it’s written), `citation` (each verified citation, with its footnote number), then `done` (the saved answer) or `error`.

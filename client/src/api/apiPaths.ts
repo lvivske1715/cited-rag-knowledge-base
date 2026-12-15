@@ -21,4 +21,11 @@ export const apiPaths = {
     conversation: (conversationId: string) => `/chat/conversations/${conversationId}`,
     ask: () => '/chat/ask',
   },
+  quality: {
+    overview: () => '/quality/overview',
+    evaluation: () => '/quality/evaluation',
+    runs: () => '/quality/evaluation/runs',
+    cases: () => '/quality/evaluation/cases',
+    case: (caseId: string) => `/quality/evaluation/cases/${caseId}`,
+  },
 };

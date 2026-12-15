@@ -10,17 +10,11 @@ import { Links } from '@/config/paths';
 import { cn } from '@/lib/cn';
 import { UserMenu } from './UserMenu';
 
-interface NavItem {
-  href: string;
-  label: string;
-  soon?: boolean;
-}
-
-const NAV: NavItem[] = [
+const NAV = [
   { href: Links.index, label: 'Overview' },
   { href: Links.chat.index, label: 'Ask' },
   { href: Links.documents.index, label: 'Documents' },
-  { href: Links.quality.index, label: 'Search quality', soon: true },
+  { href: Links.quality.index, label: 'Search quality' },
 ];
 
 export function AppLayout({ children }: { children: ReactNode }) {
@@ -57,23 +51,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
         </div>
 
         <nav className="mx-auto flex max-w-6xl gap-6 overflow-x-auto px-5 sm:px-8">
-          {NAV.map(({ href, label, soon }) => {
+          {NAV.map(({ href, label }) => {
             const active = href === Links.index ? pathname === href : pathname.startsWith(href);
-            const base = 'relative shrink-0 py-3 text-sm whitespace-nowrap';
-
-            if (soon) {
-              return (
-                <span
-                  key={href}
-                  aria-disabled="true"
-                  title="Coming soon"
-                  className={cn(base, 'cursor-not-allowed text-muted/80')}
-                >
-                  {label}
-                  <sup className="ml-1 font-mono text-[9px] tracking-wider uppercase">soon</sup>
-                </span>
-              );
-            }
 
             return (
               <Link
@@ -81,8 +60,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 href={href}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  base,
-                  'transition-colors',
+                  'relative shrink-0 py-3 text-sm whitespace-nowrap transition-colors',
                   active ? 'font-medium text-ink' : 'text-ink-soft hover:text-ink',
                 )}
               >

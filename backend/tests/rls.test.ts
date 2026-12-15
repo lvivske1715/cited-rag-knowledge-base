@@ -35,7 +35,14 @@ function select<T>(transaction: Transaction, sql: string, bind: unknown[] = []) 
   return sequelize.query(sql, { bind, transaction, raw: true }).then(([rows]) => rows as T[]);
 }
 
-const TABLES = ['documents', 'document_chunks', 'conversations', 'chat_messages'];
+const TABLES = [
+  'documents',
+  'document_chunks',
+  'conversations',
+  'chat_messages',
+  'evaluation_cases',
+  'evaluation_runs',
+];
 
 let clinic: Organization;
 let firm: Organization;
@@ -62,6 +69,17 @@ beforeEach(async () => {
   );
   await ask(nurse, 'When are antibiotics given?');
   await ask(lawyer, 'When are invoices payable?');
+
+  for (const [agent, documentId] of [
+    [nurse, clinicDocument],
+    [lawyer, firmDocument],
+  ] as const) {
+    await agent
+      .post('/api/quality/evaluation/cases')
+      .send({ question: 'What does this say?', documentId })
+      .expect(201);
+    await agent.post('/api/quality/evaluation/runs').expect(201);
+  }
 });
 
 afterAll(async () => {
@@ -108,7 +126,7 @@ describe('row-level security', () => {
       return results;
     });
 
-    expect(counts.map(([row]) => row!.n)).toEqual([0, 0, 0, 0]);
+    expect(counts.map(([row]) => row!.n)).toEqual(TABLES.map(() => 0));
   });
 
   it('cannot update or delete another tenant’s rows', async () => {

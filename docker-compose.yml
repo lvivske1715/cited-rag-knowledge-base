@@ -18,5 +18,40 @@ services:
       timeout: 3s
       retries: 10
 
+  api:
+    build: ./backend
+    container_name: cited-api
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://cited:cited@db:5432/cited
+      JWT_SECRET: ${JWT_SECRET:-}
+      CLIENT_URL: http://localhost:3000
+      # The stack is served over plain http on localhost. Remove this behind HTTPS.
+      COOKIE_SECURE: 'false'
+      DEMO_PASSWORD: ${DEMO_PASSWORD:-demo-password}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
+    # Seeders already applied are skipped, so restarts keep existing data.
+    command: >
+      sh -c "node dist/scripts/db.js migrate up &&
+             node dist/scripts/db.js seed up &&
+             exec node dist/app.js"
+
+  web:
+    build:
+      context: ./client
+      args:
+        NEXT_PUBLIC_DEMO_PASSWORD: ${DEMO_PASSWORD:-demo-password}
+    container_name: cited-web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - '3000:3000'
+
 volumes:
   cited-db:

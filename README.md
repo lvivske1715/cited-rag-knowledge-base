@@ -2,6 +2,10 @@
 
 **A multi-tenant RAG knowledge base for healthcare and legal teams.** Upload documents, ask questions in plain language, and get answers drawn **only** from your files. Every claim links to its source, and every citation is checked against what was actually retrieved. If the documents don’t contain the answer, Cited says so instead of making one up. Each organization sees only its own documents.
 
+![An answer with three verified citations, each quoting the passage it came from](docs/screenshots/answer.png)
+
+<sub>Shown in extractive mode (no API key), which quotes the best passages verbatim. With `ANTHROPIC_API_KEY` set, Claude writes the answer and cites it the same way.</sub>
+
 ```
 cited/
 ├── backend/          Node + Express + TypeScript + Sequelize (PostgreSQL + pgvector)
@@ -11,22 +15,37 @@ cited/
 │   ├── src/quality/    Retrieval benchmark scoring (hit rate, MRR per search mode)
 │   └── demo-documents/ Fictional healthcare & legal library used by the seed
 ├── client/           Next.js (App Router) + React 19 + Tailwind v4 + TanStack Query (feature-based)
-└── docker/           Local Postgres with pgvector (dev + test databases)
+├── docker/           Postgres init script (dev + test databases)
+├── docs/screenshots/ Images used in this README
+└── docker-compose.yml  Postgres with pgvector, plus the API and web images for the full stack
 ```
 
-## Requirements
+## Run it with Docker
+
+The quickest way to try it needs only Docker:
+
+```bash
+cp .env.example .env      # set JWT_SECRET: `openssl rand -hex 32`, optionally ANTHROPIC_API_KEY
+npm run up                # same as `docker compose up -d --build`
+```
+
+Open http://localhost:3000. The first start applies migrations, creates the two demo workspaces and indexes their libraries, which takes about a minute. The embedding model is built into the API image, so nothing is downloaded at runtime. `npm run down` stops the stack; data stays in the `cited-db` volume.
+
+## Run it for development
+
+Requirements:
 
 - Node 20.19+
 - Docker (for Postgres with pgvector), or your own PostgreSQL 15+ with the `vector` extension
 - No API keys needed to run it: embeddings run locally, and without `ANTHROPIC_API_KEY` answers are extractive (verbatim quotes of the best passages, still cited and verified). Add a key for written answers from Claude.
 
-## 1. Database
+### 1. Database
 
 ```bash
 npm run db:up             # pgvector/pgvector:pg17 on localhost:5544 (creates `cited` and `cited_test`)
 ```
 
-## 2. Backend
+### 2. Backend
 
 ```bash
 cd backend
@@ -41,11 +60,12 @@ npm run dev               # http://localhost:4000
 | `npm run db:migrate` / `db:migrate:undo` | Apply / revert the last migration |
 | `npm run db:seed` | Seed the demo organizations, users and document libraries |
 | `npm run documents:reindex` | Re-embed every document (after switching embedding provider) |
+| `npm run model:download` | Download the local embedding model ahead of time (the Docker build does this) |
 | `npm test` | Integration tests against the `cited_test` database: auth, documents, chat, row-level security, and citation checks on the demo library |
 | `npm run lint` / `typecheck` | ESLint / TypeScript |
 | `npm run build && npm start` | Production build |
 
-## 3. Client
+### 3. Client
 
 ```bash
 cd client
@@ -88,6 +108,8 @@ Every chunk records the model that embedded it, so vectors from different models
 3. **Verify.** Every citation is checked before it’s shown: it must point at a passage retrieved for this question, and the quoted text must equal that passage’s sentences. Anything else is dropped and counted. An answer with no verified citation is stored and shown as “not in your documents”.
 4. **Show.** Each sentence carries footnote numbers. Hovering one highlights the sentence it supports and its source. Each source lists the document, section, page and the exact quoted text, and links to the passage in the document view.
 
+![The cited passage highlighted in its document, next to a note on how the document was indexed](docs/screenshots/passage.png)
+
 | `ANSWER_PROVIDER` | What answers | Needs |
 | --- | --- | --- |
 | `anthropic` (default when `ANTHROPIC_API_KEY` is set) | `ANTHROPIC_MODEL`, default `claude-opus-5-5`, with server-side refusal fallback | `ANTHROPIC_API_KEY` |
@@ -103,6 +125,8 @@ The **Search quality** page measures both halves of a RAG system, per organizati
 
 **The retrieval benchmark** scores search against **golden questions**: questions a team really asks, each labelled with the document and section that should answer it. Labels name a section rather than a passage, so they survive re-indexing. Each question is searched three ways, by meaning (pgvector), by words (full-text) and by both fused (hybrid, what answers use). One query returns every candidate with all three ranks. The benchmark reports Hit@1, Hit@3, Hit@8 (the passages answers actually see) and MRR per mode, plus the rank of the expected section for every question. Admins add or remove golden questions and re-run it, for example after switching embedding provider. Each run is stored with its model, so earlier runs stay comparable.
 
+![Benchmark for the legal workspace: Hit@1, Hit@3, Hit@8 and MRR for vector, full-text and hybrid search](docs/screenshots/benchmark.png)
+
 The seed adds 10 golden questions per demo organization, phrased the way people ask rather than the way the documents are written. With the local `bge-small-en-v1.5` model:
 
 | Library | Mode | Hit@1 | Hit@3 | Hit@8 | MRR |
@@ -111,10 +135,10 @@ The seed adds 10 golden questions per demo organization, phrased the way people 
 | | Full-text | 80% | 90% | 90% | 0.85 |
 | | Hybrid | 90% | 100% | 100% | 0.93 |
 | Harbor & Vale LLP | Vector | 60% | 90% | 100% | 0.76 |
-| | Full-text | 60% | 70% | 100% | 0.70 |
-| | Hybrid | 60% | 80% | 100% | 0.72 |
+| | Full-text | 70% | 80% | 100% | 0.77 |
+| | Hybrid | 70% | 90% | 100% | 0.80 |
 
-On libraries this small (about 45 passages), vector search alone ranks as well as hybrid. Every expected section still reaches the 8 passages answers see. Full-text matching earns its place on larger libraries, and on exact identifiers that embeddings blur. The benchmark is what shows whether it does for a given library.
+Neither search wins everywhere. On the clinical library, vector search alone ranks marginally better than hybrid. On the legal library, hybrid ranks better than either search on its own. Every expected section reaches the 8 passages answers see in both. Ties in full-text scores, common with short questions, are broken by closeness in meaning, so results don’t change when documents are re-indexed.
 
 ## Tenancy & auth model
 
@@ -135,6 +159,8 @@ On libraries this small (about 45 passages), vector search alone ranks as well a
 - **Endpoints (`tests/documents.test.ts`, `tests/chat.test.ts`):** another tenant gets 404 on every document and conversation route, and members can’t open each other’s conversations.
 - **Benchmark and metrics (`tests/quality.test.ts`, `tests/benchmark.test.ts`):** hit rates and MRR are computed correctly, runs go stale when questions change, only admins manage questions or run the benchmark, and golden questions, runs and metrics never cross organizations.
 - **Verification (`tests/citations.test.ts`):** citations to passages that weren’t retrieved, to impossible sentence ranges, or with altered quotes are rejected.
+
+Every push and pull request runs the same checks in GitHub Actions (`.github/workflows/ci.yml`): formatting, lint, type checks and the full test suite against a real pgvector Postgres, then production builds of both apps and both Docker images.
 
 ## API
 

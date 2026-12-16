@@ -34,14 +34,6 @@ export function formatMetric(key: keyof ModeMetrics, value: number) {
   return key === 'mrr' ? value.toFixed(2) : formatPercent(value);
 }
 
-export function formatSeconds(ms: number | null) {
-  if (ms === null) {
-    return '—';
-  }
-
-  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
-}
-
 export function shortDate(isoDay: string) {
   return dayFormat.format(new Date(`${isoDay}T00:00:00`));
 }

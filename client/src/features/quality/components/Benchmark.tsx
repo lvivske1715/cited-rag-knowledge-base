@@ -13,7 +13,7 @@ import {
 } from '@/api';
 import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/cn';
-import { formatDate, plural } from '@/lib/format';
+import { formatDate, formatDuration, plural } from '@/lib/format';
 import { getErrorMessage } from '@/lib/getErrorMessage';
 import { describeEmbeddingModel } from '@/features/documents/utils/documents';
 import { formatMetric, METRIC_ROWS, MODE_LABELS } from '../utils/quality';
@@ -273,7 +273,7 @@ export function Benchmark({ isAdmin }: { isAdmin: boolean }) {
                   {describeEmbeddingModel(latest.embeddingModel) ?? latest.embeddingModel} · run{' '}
                   {formatDate(latest.createdAt)}
                   {latest.createdBy ? ` by ${latest.createdBy}` : ''} ·{' '}
-                  {(latest.durationMs / 1000).toFixed(1)} s
+                  {formatDuration(latest.durationMs)}
                 </p>
                 {latest.stale && (
                   <p className="mb-4 flex items-center gap-2 rounded-md border border-line-strong bg-sunken px-3 py-2 text-sm text-ink-soft">

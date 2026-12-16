@@ -20,6 +20,8 @@ export const MAX_FILES_PER_UPLOAD = 10;
 /** Vector width shared by every embedding provider (bge-small, and OpenAI with `dimensions`). */
 export const EMBEDDING_DIMENSIONS = 384;
 
+export const DEFAULT_LOCAL_EMBEDDING_MODEL = 'Xenova/bge-small-en-v1.5';
+
 /**
  * Chunk sizes in characters. ~1,000 chars (≈200 tokens) keeps one idea per chunk,
  * which makes citations precise; the overlap stops a fact from being split in two.

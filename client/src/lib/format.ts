@@ -30,6 +30,14 @@ export function formatBytes(bytes: number) {
   return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
 }
 
+export function formatDuration(ms: number | null) {
+  if (ms === null) {
+    return '—';
+  }
+
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
 export function formatPages(start: number | null, end: number | null) {
   if (start === null) {
     return null;

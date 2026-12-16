@@ -5,8 +5,8 @@ import { type QualityOverview, type QualityPeriod, useQualityOverview } from '@/
 import { StatStrip } from '@/components/ui/StatStrip';
 import { documentHref, Links } from '@/config/paths';
 import { cn } from '@/lib/cn';
-import { formatNumber, plural } from '@/lib/format';
-import { formatPercent, formatSeconds, PERIODS, shortDate } from '../utils/quality';
+import { formatDuration, formatNumber, plural } from '@/lib/format';
+import { formatPercent, PERIODS, shortDate } from '../utils/quality';
 import { ChartTitle, Legend, SectionHeading, TableView } from './ChartParts';
 import { ColumnChart } from './ColumnChart';
 
@@ -206,9 +206,9 @@ export function AnswerMetrics({
               },
               {
                 label: 'Median answer time',
-                value: totals && formatSeconds(totals.latencyP50),
+                value: totals && formatDuration(totals.latencyP50),
                 note:
-                  totals && finished > 0 && `90th percentile ${formatSeconds(totals.latencyP90)}`,
+                  totals && finished > 0 && `90th percentile ${formatDuration(totals.latencyP90)}`,
               },
             ]}
           />

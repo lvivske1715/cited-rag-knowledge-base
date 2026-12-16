@@ -8,7 +8,9 @@
   },
   "scripts": {
     "db:up": "docker compose up -d db",
-    "db:down": "docker compose down",
+    "db:down": "docker compose stop db",
+    "up": "docker compose up -d --build",
+    "down": "docker compose down",
     "build": "npm ci --prefix backend --include=dev && npm ci --prefix client --include=dev && npm run build --prefix backend && npm run build --prefix client"
   }
 }

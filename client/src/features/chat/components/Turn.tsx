@@ -6,7 +6,7 @@ import { useState } from 'react';
 import type { AnswerSegment, ChatMessage, Citation } from '@/api';
 import { Button } from '@/components/ui/Button';
 import { Links } from '@/config/paths';
-import { plural } from '@/lib/format';
+import { formatDuration, plural } from '@/lib/format';
 import type { DraftAnswer } from '../hooks/useAskStream';
 import { describeModel } from '../utils/chat';
 import { AnswerBody } from './AnswerBody';
@@ -136,7 +136,7 @@ function AnswerMeta({ message }: { message: ChatMessage }) {
       {message.latencyMs !== null && (
         <>
           <span aria-hidden="true">·</span>
-          <span>{(message.latencyMs / 1000).toFixed(1)} s</span>
+          <span>{formatDuration(message.latencyMs)}</span>
         </>
       )}
     </Kicker>

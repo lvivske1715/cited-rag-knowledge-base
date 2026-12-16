@@ -35,12 +35,14 @@ const HYBRID_SEARCH_SQL = `
     SELECT replace(plainto_tsquery('english', $4)::text, '&', '|')::tsquery AS query
   ),
   text_hits AS (
-    SELECT id, row_number() OVER (ORDER BY rank_cd DESC, id) AS rank
+    SELECT id, row_number() OVER (ORDER BY rank_cd DESC, distance) AS rank
     FROM (
-      SELECT c.id, ts_rank_cd(c.search_vector, q.query) AS rank_cd
+      -- Short OR queries often tie on rank_cd; closeness in meaning breaks the tie, where a
+      -- random id would reshuffle results on every re-index.
+      SELECT c.id, ts_rank_cd(c.search_vector, q.query) AS rank_cd, c.embedding <=> $2::vector AS distance
       FROM document_chunks c, text_query q
       WHERE c.organization_id = $1 AND c.search_vector @@ q.query
-      ORDER BY rank_cd DESC
+      ORDER BY rank_cd DESC, distance
       LIMIT $5
     ) matches
   ),
@@ -69,7 +71,7 @@ const HYBRID_SEARCH_SQL = `
   LEFT JOIN vector_hits v ON v.id = f.id
   LEFT JOIN text_hits t ON t.id = f.id
   WHERE d.organization_id = $1 AND d.status = 'ready'
-  ORDER BY f.score DESC, c.id
+  ORDER BY f.score DESC, v.rank NULLS LAST, t.rank
   LIMIT $7
 `;
 

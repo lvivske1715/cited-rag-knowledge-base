@@ -1,6 +1,6 @@
 import type { CookieOptions, Request, Response } from 'express';
 import { z } from 'zod';
-import { isProd } from '../config/env';
+import { env } from '../config/env';
 import { SESSION_COOKIE } from '../middlewares/auth';
 import { loginWithPassword } from '../services/auth.service';
 import { toPublicOrganization } from '../services/organization.service';
@@ -15,7 +15,7 @@ export const loginSchema = z.object({
 
 const cookieOptions: CookieOptions = {
   httpOnly: true,
-  secure: isProd,
+  secure: env.COOKIE_SECURE,
   sameSite: 'lax',
   path: '/',
 };
